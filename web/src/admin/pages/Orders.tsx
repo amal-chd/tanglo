@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Download, FileText, Package, Search, MessageSquarePlus, RotateCcw, XCircle, CreditCard, ChevronRight, Copy, Truck, Printer, AlertTriangle, Undo2 } from 'lucide-react';
+import { ArrowLeft, Plus, Download, FileText, Package, Search, MessageSquarePlus, RotateCcw, XCircle, CreditCard, ChevronRight, Truck, Printer, AlertTriangle, Undo2 } from 'lucide-react';
+import { ExportModal } from '../components/ExportModal';
+import { REPORTS, inChannel, scopeLabel, type ChannelFilter } from '../reports';
 import { useAdmin } from '../store';
-import { COUNTRIES, PRODUCTS, productById } from '../../data/catalog';
-import { COURIERS, STEPS, dayLabel, type AdminOrder } from '../data';
+import { COUNTRIES, productById } from '../../data/catalog';
+import { CHANNELS, COURIERS, MARKETPLACES, STEPS, dayLabel, type AdminOrder, type ChannelId, lineAed } from '../data';
+import { ChannelBadge, ChannelOrderModal } from './ChannelOrder';
 import { NewReturnModal } from './Returns';
 import { Avatar, DataTable, Field, Modal, PageHeader, Panel, Pill, Steps, Tabs, Thumb, btn, inputCls } from '../components/kit';
 import { aed, useScopedOrders } from './Dashboard';
@@ -11,19 +14,6 @@ import { cx } from '../../lib/format';
 
 type Tab = 'all' | 'fulfil' | 'exceptions' | 'transit' | 'done' | 'cancelled';
 const NEXT = ['Verify payment', 'Accept order', 'Pick & pack', 'Dispatch', 'Mark in transit', 'Mark delivered', 'Reconcile'];
-
-export function ExportModal({ open, onClose, csv, name }: { open: boolean; onClose: () => void; csv: string; name: string }) {
-  const notify = useAdmin((s) => s.notify);
-  return (
-    <Modal open={open} onClose={onClose} title={`Export ${name}`} wide footer={<>
-      <button className={btn.ghost} onClick={onClose}>Close</button>
-      <button className={btn.primary} onClick={() => navigator.clipboard?.writeText(csv).then(() => notify('CSV copied to clipboard'), () => notify('Select the text to copy'))}><Copy size={16} />Copy CSV</button>
-    </>}>
-      <p className="mb-3 text-sm text-ink-500">In production this downloads as a .csv / Excel file. In the demo you can copy it.</p>
-      <textarea readOnly value={csv} className="h-64 w-full rounded-xl border border-ink-200 bg-ink-50 p-3 font-mono text-xs" />
-    </Modal>
-  );
-}
 
 function Detail({ o }: { o: AdminOrder }) {
   const st = useAdmin();
@@ -39,7 +29,7 @@ function Detail({ o }: { o: AdminOrder }) {
   const [note, setNote] = useState('');
   const [err, setErr] = useState('');
   const canEdit = st.can('orders', 'edit');
-  const sub = o.items.reduce((s, it) => s + productById(it.id)!.price * it.qty, 0);
+  const sub = o.items.reduce((s, it) => s + lineAed(it), 0);
   const tax = sub * c.tax;
   const ship = Math.max(0, o.total - sub - tax);
   const failed = o.payState === 'Failed';
@@ -50,7 +40,7 @@ function Detail({ o }: { o: AdminOrder }) {
         <div>
           <button onClick={() => nav('/admin/orders')} className="mb-2 flex items-center gap-1 text-sm font-semibold text-brand xl:hidden"><ArrowLeft size={16} />All orders</button>
           <h2 className="num font-display text-xl font-bold">{o.no}</h2>
-          <p className="text-sm text-ink-500">{dayLabel(o.daysAgo)} · {c.flag} {c.name.en} · via {o.source}</p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-500">{dayLabel(o.daysAgo)} · {c.flag} {c.name.en} · <ChannelBadge id={o.source} small />{o.extRef && <span className="num">#{o.extRef}</span>}{o.whId && <span>· ships from {o.whId}</span>}</p>
         </div>
         <div className="flex flex-wrap gap-1.5"><Pill>{o.payState}</Pill><Pill>{o.cancelled ? 'Cancelled' : STEPS[o.step]}</Pill></div>
       </div>
@@ -74,20 +64,25 @@ function Detail({ o }: { o: AdminOrder }) {
         <Panel title="Items" pad={false}>
           <ul className="divide-y divide-ink-100">
             {o.items.map((it) => { const p = productById(it.id)!; return (
-              <li key={it.id} className="flex items-center gap-3 px-5 py-3"><Thumb src={p.image} size={44} /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{p.name.en}</span><span className="num block text-xs text-ink-500">{p.sku} · {it.qty} × {aed(p.price)}</span></span><span className="num text-sm font-semibold">{aed(p.price * it.qty)}</span></li>
+              <li key={it.id} className="flex items-center gap-3 px-5 py-3"><Thumb src={p.image} size={44} /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{p.name.en}</span><span className="num block text-xs text-ink-500">{p.sku} · {it.qty} × {aed(p.price)}</span></span><span className="num text-sm font-semibold">{aed(lineAed(it))}</span></li>
             ); })}
           </ul>
           <dl className="grid gap-1.5 border-t border-ink-100 px-5 py-3 text-sm">
             <div className="flex justify-between"><dt className="text-ink-500">Subtotal</dt><dd className="num">{aed(sub)}</dd></div>
             <div className="flex justify-between"><dt className="text-ink-500">{c.taxName.en}</dt><dd className="num">{aed(tax)}</dd></div>
-            <div className="flex justify-between"><dt className="text-ink-500">Delivery</dt><dd className="num">{ship < 0.5 ? 'Free' : aed(ship)}</dd></div>
+            <div className="flex justify-between"><dt className="text-ink-500">Delivery</dt><dd className="num">{o.pay === 'marketplace' ? 'Marketplace' : ship < 0.5 ? 'Free' : aed(ship)}</dd></div>
             {o.refunded > 0 && <div className="flex justify-between text-deal"><dt>Refunded</dt><dd className="num">−{aed(o.refunded)}</dd></div>}
-            <div className="flex justify-between border-t border-ink-100 pt-2 font-bold"><dt>Total ({o.pay === 'card' ? 'Card' : 'COD'})</dt><dd className="num">{aed(o.total)}</dd></div>
+            <div className="flex justify-between border-t border-ink-100 pt-2 font-bold"><dt>Total ({o.pay === 'card' ? 'Card' : o.pay === 'cod' ? 'COD' : `Paid on ${CHANNELS[o.source].label}`})</dt><dd className="num">{aed(o.total)}</dd></div>
+            {o.pay === 'marketplace' && <>
+              <div className="flex justify-between text-deal"><dt>{CHANNELS[o.source].label} commission</dt><dd className="num">−{aed(o.commission ?? 0)}</dd></div>
+              <div className="flex justify-between font-semibold"><dt>Payout ({o.payState === 'Paid out' ? 'received' : 'expected'})</dt><dd className="num">{aed(o.total - (o.commission ?? 0) - o.refunded)}</dd></div>
+            </>}
           </dl>
         </Panel>
         <div className="grid content-start gap-4">
           <Panel title="Customer">
-            {cust && <div className="flex items-center gap-3"><Avatar name={cust.name} size={40} /><div className="min-w-0 text-sm"><div className="font-bold">{cust.name}</div><div className="truncate text-ink-500">{cust.email}</div><div className="num text-ink-500">{cust.phone}</div></div></div>}
+            {cust ? <div className="flex items-center gap-3"><Avatar name={cust.name} size={40} /><div className="min-w-0 text-sm"><div className="font-bold">{cust.name}</div><div className="truncate text-ink-500">{cust.email}</div><div className="num text-ink-500">{cust.phone}</div></div></div>
+              : <div className="flex items-center gap-3"><Avatar name={o.customer} size={40} /><div className="min-w-0 text-sm"><div className="font-bold">{o.customer}</div><div className="text-ink-500">Buyer contact and address are held in the {CHANNELS[o.source].label} seller portal.</div></div></div>}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-ink-500"><span>Courier ref: <span className="num font-semibold text-ink">{o.courier ?? 'Not booked yet'}</span>{o.carrier && <span className="block text-xs">{o.carrier}</span>}</span>{o.courier && <button className={btn.sm} onClick={() => setModal('label')}><Printer size={14} />Label</button>}</div>
           </Panel>
           <Panel title="Documents"><div className="flex flex-wrap gap-2"><button className={btn.sm} onClick={() => setModal('invoice')}><FileText size={14} />Tax invoice</button><button className={btn.sm} onClick={() => setModal('slip')}><Package size={14} />Packing slip</button></div></Panel>
@@ -109,7 +104,7 @@ function Detail({ o }: { o: AdminOrder }) {
         </div>
       </Modal>
       <Modal open={modal === 'cancel'} onClose={() => setModal(null)} title="Cancel this order?" footer={<><button className={btn.ghost} onClick={() => setModal(null)}>Keep order</button><button className={btn.danger} onClick={() => { st.cancelOrder(o.no); setModal(null); }}>Cancel order</button></>}>
-        <p className="text-sm text-ink-700">Reserved stock goes back to the {c.warehouse}. {o.payState === 'Paid' ? 'The card payment will be refunded in full.' : ''}</p>
+        <p className="text-sm text-ink-700">Reserved stock goes back to {o.whId ?? c.warehouse}. {o.payState === 'Paid' ? 'The card payment will be refunded in full.' : o.pay === 'marketplace' ? `Cancel it in the ${CHANNELS[o.source].label} seller portal too, so the buyer is refunded.` : ''}</p>
       </Modal>
       <Modal open={modal === 'note'} onClose={() => setModal(null)} title="Add internal note" footer={<><button className={btn.ghost} onClick={() => setModal(null)}>Cancel</button><button className={btn.primary} disabled={!note.trim()} onClick={() => { st.addNote(o.no, note.trim()); st.log('Note added', o.no); setModal(null); }}>Save note</button></>}>
         <textarea className={cx(inputCls, '!min-h-[110px] py-2')} value={note} onChange={(e) => setNote(e.target.value)} autoFocus placeholder="Visible to staff only" />
@@ -118,7 +113,7 @@ function Detail({ o }: { o: AdminOrder }) {
         <div className="rounded-xl border border-ink-200 p-5 text-sm">
           <div className="flex justify-between"><div><div className="font-display text-lg font-bold text-brand">Tanglo</div><div className="text-xs text-ink-500">{modal === 'invoice' ? `Tax registration: to be supplied (${c.name.en})` : c.warehouse}</div></div><div className="num text-end"><div className="font-bold">{modal === 'invoice' ? o.no.replace('TNG', 'INV') : o.no}</div><div className="text-xs text-ink-500">{dayLabel(o.daysAgo)} 2026</div></div></div>
           <div className="mt-4 text-xs text-ink-500">{modal === 'invoice' ? 'Bill to' : 'Ship to'}: <span className="text-ink">{cust?.name} · {cust?.phone}</span></div>
-          <table className="mt-3 w-full"><tbody>{o.items.map((it) => { const p = productById(it.id)!; return <tr key={it.id} className="border-t border-ink-100"><td className="py-2">{p.name.en}<div className="num text-xs text-ink-500">{p.sku}</div></td><td className="num py-2 text-center">×{it.qty}</td>{modal === 'invoice' && <td className="num py-2 text-end">{aed(p.price * it.qty)}</td>}</tr>; })}</tbody></table>
+          <table className="mt-3 w-full"><tbody>{o.items.map((it) => { const p = productById(it.id)!; return <tr key={it.id} className="border-t border-ink-100"><td className="py-2">{p.name.en}<div className="num text-xs text-ink-500">{p.sku}</div></td><td className="num py-2 text-center">×{it.qty}</td>{modal === 'invoice' && <td className="num py-2 text-end">{aed(lineAed(it))}</td>}</tr>; })}</tbody></table>
           {modal === 'invoice' && <div className="num mt-3 border-t border-ink-200 pt-2 text-end font-bold">Total {aed(o.total)} (incl. {c.taxName.en})</div>}
         </div>
         <p className="mt-2 text-xs text-ink-500">PDF and printing are produced by the backend in the production build.</p>
@@ -162,10 +157,9 @@ export default function Orders() {
   const [tab, setTab] = useState<Tab>('all');
   const [q, setQ] = useState(params.get('q') ?? '');
   const [days, setDays] = useState(14);
-  const [manual, setManual] = useState(false);
+  const [channel, setChannel] = useState<ChannelFilter>('ALL');
+  const [entry, setEntry] = useState(false);
   const [exp, setExp] = useState(false);
-  const [mo, setMo] = useState({ customerId: st.customers[0].id, productId: PRODUCTS[0].id, qty: 1, pay: 'card' as 'card' | 'cod' });
-  const [err, setErr] = useState('');
   const selected = st.orders.find((o) => o.no === no);
 
   const filters: Record<Tab, (o: AdminOrder) => boolean> = {
@@ -173,53 +167,50 @@ export default function Orders() {
     exceptions: (o) => o.payState === 'Failed' || o.refunded > 0 || !!o.failedDelivery, transit: (o) => !o.cancelled && (o.step === 4 || o.step === 5),
     done: (o) => !o.cancelled && o.step >= 6, cancelled: (o) => !!o.cancelled,
   };
-  const list = useMemo(() => orders.filter((o) => o.daysAgo < days).filter(filters[tab]).filter((o) => !q || `${o.no} ${o.customer} ${o.items.map((i) => productById(i.id)?.name.en).join(' ')}`.toLowerCase().includes(q.toLowerCase())), [orders, tab, q, days]); // eslint-disable-line react-hooks/exhaustive-deps
-  const csv = ['order,date,country,customer,total_aed,payment,status', ...list.map((o) => [o.no, dayLabel(o.daysAgo), o.country, o.customer, o.total.toFixed(2), o.payState, o.cancelled ? 'Cancelled' : STEPS[o.step]].join(','))].join('\n');
+  const base = orders.filter((o) => o.daysAgo < days && inChannel(o, channel));
+  const list = useMemo(() => base.filter(filters[tab]).filter((o) => !q || `${o.no} ${o.extRef ?? ''} ${o.customer} ${o.items.map((i) => `${productById(i.id)?.name.en} ${productById(i.id)?.sku}`).join(' ')}`.toLowerCase().includes(q.toLowerCase())), [base, tab, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scope = { days, country: st.countryFilter, channel };
+  const exportTables = () => {
+    const keep = new Set(list.map((o) => o.no));
+    return REPORTS.filter((r) => r.id === 'orders' || r.id === 'lines').map((r) => { const t = r.build(st, scope); return { ...t, rows: t.rows.filter((row) => keep.has(String(row.no))) }; });
+  };
 
   return (
     <>
-      <PageHeader title="Orders" sub="Search by number, customer or product. Every stage change is logged." actions={<>
+      <PageHeader title="Orders" sub="Website, app, direct and marketplace orders in one list. Every stage change is logged." actions={<>
         {st.can('orders', 'export') && <button className={btn.ghost} onClick={() => setExp(true)}><Download size={16} />Export</button>}
-        {st.can('orders', 'create') && <button className={btn.primary} onClick={() => { setErr(''); setManual(true); }}><Plus size={16} />Manual order</button>}
+        {st.can('orders', 'create') && <button className={btn.primary} onClick={() => setEntry(true)}><Plus size={16} />Marketplace / manual order</button>}
       </>} />
       <div className={cx('grid items-start gap-4', selected && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]')}>
         <Panel pad={false} className={cx(selected && 'hidden xl:block')}>
           <div className="grid gap-3 border-b border-ink-100 p-4">
-            <div className="flex gap-2">
-              <div className="relative min-w-0 flex-1"><Search size={16} className="absolute start-3 top-1/2 -translate-y-1/2 text-ink-500" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Order no., customer or product" className={cx(inputCls, 'ps-9')} aria-label="Search orders" /></div>
-              <select className={cx(inputCls, '!w-auto')} value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Date range"><option value={1}>Today</option><option value={3}>Last 3 days</option><option value={7}>Last 7 days</option><option value={14}>Last 14 days</option></select>
+            <div className="relative min-w-0"><Search size={16} className="absolute start-3 top-1/2 -translate-y-1/2 text-ink-500" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Order no., marketplace ID, customer, product or SKU" className={cx(inputCls, 'ps-9')} aria-label="Search orders" /></div>
+            <div className="grid grid-cols-2 gap-2">
+              <select className={inputCls} value={channel} onChange={(e) => setChannel(e.target.value as ChannelFilter)} aria-label="Channel">
+                <option value="ALL">All channels</option><option value="own">Website and app</option><option value="marketplaces">All marketplaces</option>
+                <optgroup label="Marketplaces">{MARKETPLACES.map((m) => <option key={m} value={m}>{CHANNELS[m].label}</option>)}</optgroup>
+                <optgroup label="Own and direct">{(['Web', 'App', 'WhatsApp', 'Phone'] as ChannelId[]).map((m) => <option key={m} value={m}>{CHANNELS[m].label}</option>)}</optgroup>
+              </select>
+              <select className={inputCls} value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Date range"><option value={1}>Today</option><option value={3}>Last 3 days</option><option value={7}>Last 7 days</option><option value={14}>Last 14 days</option></select>
             </div>
-            <Tabs value={tab} onChange={setTab} items={(Object.keys(filters) as Tab[]).map((k) => ({ id: k, label: { all: 'All', fulfil: 'To fulfil', exceptions: 'Exceptions', transit: 'In transit', done: 'Delivered', cancelled: 'Cancelled' }[k], count: orders.filter((o) => o.daysAgo < days).filter(filters[k]).length }))} />
+            <Tabs value={tab} onChange={setTab} items={(Object.keys(filters) as Tab[]).map((k) => ({ id: k, label: { all: 'All', fulfil: 'To fulfil', exceptions: 'Exceptions', transit: 'In transit', done: 'Delivered', cancelled: 'Cancelled' }[k], count: base.filter(filters[k]).length }))} />
           </div>
           <DataTable<AdminOrder> rows={list} rowKey={(o) => o.no} selected={no} onRow={(o) => nav(`/admin/orders/${o.no}`)} empty="No orders match."
             columns={[
-              { key: 'no', label: 'Order', mobile: 'title', render: (o) => <span className="flex items-center gap-2"><span className="num font-bold text-brand">{o.no}</span>{o.fromStorefront && <Pill tone="info">New</Pill>}</span> },
+              { key: 'no', label: 'Order', mobile: 'title', render: (o) => <span className="flex items-center gap-2"><span className="num font-bold text-brand">{o.no}</span>{(o.fromStorefront || (o.daysAgo === 0 && Number(o.no.slice(-6)) >= 900)) && <Pill tone="info">New</Pill>}</span> },
+              { key: 'ch', label: 'Channel', render: (o) => <ChannelBadge id={o.source} small /> },
               { key: 'd', label: 'Date', render: (o) => dayLabel(o.daysAgo) },
               { key: 'c', label: 'Customer', render: (o) => o.customer, className: selected ? 'xl:hidden' : '' },
               { key: 't', label: 'Total', render: (o) => <span className="num font-semibold">{aed(o.total)}</span> },
-              { key: 'p', label: 'Payment', render: (o) => <Pill>{o.payState}</Pill> },
+              { key: 'p', label: 'Payment', render: (o) => <Pill>{o.payState}</Pill>, className: selected ? 'xl:hidden' : '' },
               { key: 's', label: 'Status', render: (o) => <Pill>{o.cancelled ? 'Cancelled' : STEPS[o.step]}</Pill> },
             ]} />
         </Panel>
         {selected ? <Detail o={selected} /> : no ? <Panel><p className="text-sm">Order not found. <Link className="font-bold text-brand" to="/admin/orders">Back to orders</Link></p></Panel> : null}
       </div>
 
-      <ExportModal open={exp} onClose={() => setExp(false)} csv={csv} name="orders" />
-      <Modal open={manual} onClose={() => setManual(false)} title="Manual order (phone / WhatsApp)" footer={<>
-        <button className={btn.ghost} onClick={() => setManual(false)}>Cancel</button>
-        <button className={btn.primary} onClick={() => { const e = st.createManualOrder(mo); if (e) setErr(e); else setManual(false); }}>Create order</button>
-      </>}>
-        <div className="grid gap-3">
-          <p className="rounded-lg bg-ink-50 p-3 text-sm text-ink-700">For orders agreed by sales over chat or phone. Stock is reserved straight away and a payment link is sent for card orders.</p>
-          <Field label="Customer"><select className={inputCls} value={mo.customerId} onChange={(e) => setMo({ ...mo, customerId: e.target.value })}>{st.customers.map((c) => <option key={c.id} value={c.id}>{c.name} · {COUNTRIES[c.country].flag} {c.country}</option>)}</select></Field>
-          <Field label="Product"><select className={inputCls} value={mo.productId} onChange={(e) => setMo({ ...mo, productId: e.target.value })}>{PRODUCTS.map((p) => <option key={p.id} value={p.id}>{p.name.en}</option>)}</select></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Quantity"><input className={inputCls} type="number" min={1} value={mo.qty} onChange={(e) => setMo({ ...mo, qty: Number(e.target.value) })} /></Field>
-            <Field label="Payment"><select className={inputCls} value={mo.pay} onChange={(e) => setMo({ ...mo, pay: e.target.value as 'card' | 'cod' })}><option value="card">Payment link (card)</option><option value="cod">Cash on delivery</option></select></Field>
-          </div>
-          {err && <p className="text-sm text-deal" role="alert">{err}</p>}
-        </div>
-      </Modal>
+      <ExportModal open={exp} onClose={() => setExp(false)} tables={exportTables} name="orders" scope={`${list.length} orders · ${scopeLabel(scope)}${tab !== 'all' ? ` · ${tab}` : ''}${q ? ` · “${q}”` : ''}`} />
+      {entry && <ChannelOrderModal onClose={() => setEntry(false)} />}
     </>
   );
 }

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Plus, Download, Upload, Copy, Pencil, Search, ArrowLeftRight, SlidersHorizontal, Warehouse as WIcon, Archive, ArchiveRestore, ImagePlus, Trash2, FileSpreadsheet, PackagePlus, ShieldAlert, ClipboardCheck, Star, Power } from 'lucide-react';
 import { useAdmin, inScope, primaryOf, qtyAt, warehouseUnits } from '../store';
-import { CATEGORIES, COUNTRIES, PRODUCTS, productById } from '../../data/catalog';
+import { CATEGORIES, COUNTRIES, PRODUCTS, nextSku, productById } from '../../data/catalog';
 import { useShop } from '../../store/shop';
 import type { CategoryId, CountryCode, Product } from '../../lib/types';
 import { WAREHOUSES, type Warehouse } from '../data';
 import { DataTable, Field, Kpi, Modal, PageHeader, Panel, Pill, Tabs, Thumb, btn, inputCls } from '../components/kit';
-import { ExportModal } from './Orders';
+import { ExportModal } from '../components/ExportModal';
+import { reportById } from '../reports';
 import { aed } from './Dashboard';
 import { asset, cx, discountPct } from '../../lib/format';
 
@@ -14,7 +15,7 @@ const CC: CountryCode[] = ['AE', 'SA', 'IN'];
 
 function emptyProduct(): Product {
   return {
-    id: 'n' + Date.now().toString(36), sku: '', brand: '', cat: 'home', name: { en: '', ar: '' }, desc: { en: '', ar: '' }, bullets: { en: [], ar: [] }, specs: [],
+    id: 'n' + Date.now().toString(36), sku: nextSku('home'), brand: '', cat: 'home', name: { en: '', ar: '' }, desc: { en: '', ar: '' }, bullets: { en: [], ar: [] }, specs: [],
     price: 0, was: 0, cost: 0, image: asset('images/p11.jpg'), stock: { AE: 0, SA: 0, IN: 0 }, countries: ['AE', 'SA', 'IN'], rating: 0, reviews: 0, sold: 0, dealCap: 20,
     variants: [{ label: { en: 'Default', ar: 'افتراضي' }, swatch: '#E4E7EC' }], status: 'Draft',
   };
@@ -35,6 +36,7 @@ function Editor({ product, onClose }: { product: Product | null; onClose: () => 
   const save = () => {
     if (!d.sku.trim() || !d.name.en.trim() || !(d.price > 0)) { setErr('SKU, English name and a price above zero are required.'); setTab(!d.sku.trim() || !d.name.en.trim() ? 'general' : 'pricing'); return; }
     if (d.was && d.was <= d.price) { setErr('Compare-at price must be higher than the selling price.'); setTab('pricing'); return; }
+    if (!/^[A-Z0-9]{1,4}(-[A-Z0-9]{1,5})?$/.test(d.sku)) { setErr('Keep the SKU short: letters and digits with one dash, up to 10 characters (e.g. KT-106).'); setTab('general'); return; }
     if (PRODUCTS.some((x) => x.sku === d.sku && x.id !== d.id)) { setErr('That SKU is already used by another product.'); setTab('general'); return; }
     if (d.barcode && PRODUCTS.some((x) => x.barcode === d.barcode && x.id !== d.id)) { setErr('That barcode is already used by another product.'); setTab('shipping'); return; }
     if (d.status === 'Scheduled' && !d.publishAt) { setErr('Choose a publish date for a scheduled product.'); setTab('availability'); return; }
@@ -59,9 +61,14 @@ function Editor({ product, onClose }: { product: Product | null; onClose: () => 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Name (English)"><input className={inputCls} value={d.name.en} onChange={(e) => setD({ ...d, name: { ...d.name, en: e.target.value } })} /></Field>
             <Field label="Name (Arabic)"><input className={inputCls} dir="rtl" value={d.name.ar} onChange={(e) => setD({ ...d, name: { ...d.name, ar: e.target.value } })} /></Field>
-            <Field label="SKU" hint="Must be unique"><input className={cx(inputCls, 'num')} value={d.sku} onChange={(e) => setD({ ...d, sku: e.target.value.toUpperCase().replace(/\s/g, '') })} /></Field>
+            <Field label="SKU" hint="Short and unique, e.g. KT-106 (category code + number)">
+              <span className="flex gap-2">
+                <input className={cx(inputCls, 'num')} value={d.sku} maxLength={10} onChange={(e) => setD({ ...d, sku: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} />
+                <button type="button" className={btn.sm} onClick={() => setD({ ...d, sku: nextSku(d.cat, PRODUCTS.filter((x) => x.id !== d.id).map((x) => x.sku)) })}>Auto</button>
+              </span>
+            </Field>
             <Field label="Brand"><input className={inputCls} value={d.brand} onChange={(e) => setD({ ...d, brand: e.target.value })} /></Field>
-            <Field label="Category"><select className={inputCls} value={d.cat} onChange={(e) => setD({ ...d, cat: e.target.value as CategoryId })}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name.en}</option>)}</select></Field>
+            <Field label="Category"><select className={inputCls} value={d.cat} onChange={(e) => { const cat = e.target.value as CategoryId; setD({ ...d, cat, sku: isNew && (!d.sku || d.sku === nextSku(d.cat)) ? nextSku(cat) : d.sku }); }}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name.en}</option>)}</select></Field>
             <Field label="Status"><select className={inputCls} value={d.status} onChange={(e) => setD({ ...d, status: e.target.value as Product['status'] })}><option>Published</option><option>Draft</option><option>Scheduled</option>{d.status === 'Archived' && <option>Archived</option>}</select></Field>
             <Field label="Description (English)" className="sm:col-span-2"><textarea className={cx(inputCls, '!min-h-[80px] py-2')} value={d.desc.en} onChange={(e) => setD({ ...d, desc: { ...d.desc, en: e.target.value } })} /></Field>
             <Field label="Description (Arabic)" className="sm:col-span-2"><textarea dir="rtl" className={cx(inputCls, '!min-h-[80px] py-2')} value={d.desc.ar} onChange={(e) => setD({ ...d, desc: { ...d.desc, ar: e.target.value } })} /></Field>
@@ -155,10 +162,10 @@ function Editor({ product, onClose }: { product: Product | null; onClose: () => 
 }
 
 const SAMPLE_CSV = `sku,name_en,name_ar,brand,category,price_aed,compare_at,cost,status,countries
-TNG-HM-1101,Hand-thrown ceramic vase,مزهرية خزفية يدوية,Loom House,home,145,0,52,Draft,AE|SA
-TNG-KT-1102,Olive wood serving board,لوح تقديم من خشب الزيتون,Northfield,kitchen,119,149,41,Draft,AE|SA|IN
-TNG-KT-1001,Ceramic pour-over coffee set,طقم تقطير القهوة,Northfield,kitchen,189,240,82,Draft,AE
-TNG-WL-1103,Linen sleep mask,قناع نوم من الكتان,,wellness,,0,9,Draft,AE`;
+HM-110,Hand-thrown ceramic vase,مزهرية خزفية يدوية,Loom House,home,145,0,52,Draft,AE|SA
+KT-110,Olive wood serving board,لوح تقديم من خشب الزيتون,Northfield,kitchen,119,149,41,Draft,AE|SA|IN
+KT-101,Ceramic pour-over coffee set,طقم تقطير القهوة,Northfield,kitchen,189,240,82,Draft,AE
+WL-310,Linen sleep mask,قناع نوم من الكتان,,wellness,,0,9,Draft,AE`;
 
 function ImportModal({ onClose }: { onClose: () => void }) {
   const st = useAdmin();
@@ -169,7 +176,7 @@ function ImportModal({ onClose }: { onClose: () => void }) {
     const ok: string[] = []; const bad: { row: number; sku: string; why: string }[] = [];
     rows.forEach((line, i) => {
       const [sku, en, ar, brand, cat, price, was, cost, status, countries] = line.split(',').map((x) => x.trim());
-      const why = !sku ? 'Missing SKU' : PRODUCTS.some((p) => p.sku === sku) ? 'Duplicate SKU' : !en ? 'Missing English name' : !brand ? 'Missing brand' : !(Number(price) > 0) ? 'Price must be above zero' : !CATEGORIES.some((c) => c.id === cat) ? `Unknown category "${cat}"` : '';
+      const why = !sku ? 'Missing SKU' : !/^[A-Z0-9]{1,4}(-[A-Z0-9]{1,5})?$/.test(sku) ? 'SKU must be short, e.g. KT-106' : PRODUCTS.some((p) => p.sku === sku) ? 'Duplicate SKU' : !en ? 'Missing English name' : !brand ? 'Missing brand' : !(Number(price) > 0) ? 'Price must be above zero' : !CATEGORIES.some((c) => c.id === cat) ? `Unknown category "${cat}"` : '';
       if (why) { bad.push({ row: i + 2, sku: sku || '—', why }); return; }
       const p: Product = { ...emptyProduct(), id: 'imp' + Date.now().toString(36) + i, sku, brand, cat: cat as CategoryId, name: { en, ar: ar || en }, desc: { en: `${en} by ${brand}.`, ar: ar || en }, price: Number(price), was: Number(was) || 0, cost: Number(cost) || 0, status: (['Published', 'Draft', 'Scheduled'].includes(status) ? status : 'Draft') as Product['status'], countries: (countries || 'AE').split('|').filter((c): c is CountryCode => CC.includes(c as CountryCode)) };
       st.createProduct(p, true); ok.push(sku);
@@ -209,7 +216,11 @@ export function Products() {
   const [imp, setImp] = useState(false);
   const rows = PRODUCTS.filter((p) => (status === 'all' ? p.status !== 'Archived' : p.status === status) && (!cat || p.cat === cat) && (!q || `${p.name.en} ${p.sku} ${p.brand}`.toLowerCase().includes(q.toLowerCase())));
   const total = (p: Product) => CC.reduce((s, c) => s + (stock[p.id]?.[c] ?? 0), 0);
-  const csv = ['sku,name_en,name_ar,brand,category,price_aed,compare_at,cost,status,countries', ...rows.map((p) => [p.sku, `"${p.name.en}"`, `"${p.name.ar}"`, p.brand, p.cat, p.price, p.was, p.cost, p.status, p.countries.join('|')].join(','))].join('\n');
+  const catalogTable = () => [{
+    title: 'Catalogue',
+    columns: [{ key: 'sku', label: 'sku' }, { key: 'name_en', label: 'name_en' }, { key: 'name_ar', label: 'name_ar' }, { key: 'brand', label: 'brand' }, { key: 'category', label: 'category' }, { key: 'price_aed', label: 'price_aed', num: 'money' as const }, { key: 'compare_at', label: 'compare_at', num: 'money' as const }, { key: 'cost', label: 'cost', num: 'money' as const }, { key: 'status', label: 'status' }, { key: 'countries', label: 'countries' }, { key: 'stock', label: 'stock_total', num: 'int' as const }],
+    rows: rows.map((p) => ({ sku: p.sku, name_en: p.name.en, name_ar: p.name.ar, brand: p.brand, category: p.cat, price_aed: p.price, compare_at: p.was, cost: p.cost, status: p.status, countries: p.countries.join('|'), stock: total(p) })),
+  }, reportById('stock').build(st, { days: 14, country: st.countryFilter, channel: 'ALL' })];
   return (
     <>
       <PageHeader title="Products" sub={`${PRODUCTS.filter((p) => p.status !== 'Archived').length} active products · edits update the storefront straight away`} actions={<>
@@ -236,7 +247,7 @@ export function Products() {
           ]} />
       </Panel>
       {edit && <Editor product={edit} onClose={() => setEdit(null)} />}
-      <ExportModal open={exp} onClose={() => setExp(false)} csv={csv} name="products" />
+      <ExportModal open={exp} onClose={() => setExp(false)} tables={catalogTable} name="products" scope={`${rows.length} products · catalogue sheet uses the same columns as Import`} />
       {imp && <ImportModal onClose={() => setImp(false)} />}
     </>
   );

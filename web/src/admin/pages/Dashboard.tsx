@@ -3,7 +3,9 @@ import { Wallet, ShoppingCart, PackageCheck, AlertTriangle, RotateCcw, UserPlus,
 import { useAdmin, inScope } from '../store';
 import { COUNTRIES, PRODUCTS, productById } from '../../data/catalog';
 import { useShop } from '../../store/shop';
-import { ROLES, STEPS, dayLabel, type AdminOrder } from '../data';
+import { CHANNELS, ROLES, STEPS, dayLabel, type AdminOrder, lineAed } from '../data';
+import { channelRows } from '../reports';
+import { ChannelBadge } from './ChannelOrder';
 import { AreaChart, BarList, DataTable, Donut, Kpi, PageHeader, Panel, Pill, Thumb } from '../components/kit';
 import { fmtNum } from '../../lib/format';
 
@@ -36,10 +38,11 @@ export default function Dashboard() {
   const refunds = orders.reduce((s, o) => s + o.refunded, 0);
   const countries = filter === 'ALL' ? (['AE', 'SA', 'IN'] as const) : [filter];
   const low = PRODUCTS.filter((p) => p.status !== 'Archived').flatMap((p) => countries.filter((c) => p.countries.includes(c) && (stock[p.id]?.[c] ?? 0) <= (p.lowAt ?? lowAt)).map((c) => ({ p, c, n: stock[p.id]?.[c] ?? 0 })));
-  const card = valid.filter((o) => o.pay === 'card').reduce((s, o) => s + o.total, 0), cod = valid.filter((o) => o.pay === 'cod').reduce((s, o) => s + o.total, 0);
+  const card = valid.filter((o) => o.pay === 'card').reduce((s, o) => s + o.total, 0), cod = valid.filter((o) => o.pay === 'cod').reduce((s, o) => s + o.total, 0), mkt = valid.filter((o) => o.pay === 'marketplace').reduce((s, o) => s + o.total, 0);
+  const byChannel = channelRows(valid).map((r) => ({ label: CHANNELS[r.id].label, value: r.gross, color: CHANNELS[r.id].color }));
   const byCountry = (['AE', 'SA', 'IN'] as const).filter((c) => inScope(c, filter)).map((c) => ({ label: `${COUNTRIES[c].flag} ${COUNTRIES[c].name.en}`, value: valid.filter((o) => o.country === c).reduce((s, o) => s + o.total, 0) }));
   const productRevenue = new Map<string, number>();
-  valid.forEach((o) => o.items.forEach((it) => productRevenue.set(it.id, (productRevenue.get(it.id) ?? 0) + productById(it.id)!.price * it.qty)));
+  valid.forEach((o) => o.items.forEach((it) => productRevenue.set(it.id, (productRevenue.get(it.id) ?? 0) + lineAed(it))));
   const top = [...productRevenue.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const total14 = last7 + prev7;
 
@@ -63,7 +66,7 @@ export default function Dashboard() {
           <p className="mt-2 text-xs text-ink-500">Net of refunds. Failed and cancelled orders excluded. The chart total matches the revenue KPIs.</p>
         </Panel>
         <div className="grid gap-4">
-          <Panel title="Payment mix"><Donut center={`${Math.round((card / (card + cod || 1)) * 100)}%`} parts={[{ label: 'Card (Stripe)', value: card, color: '#2453E0' }, { label: 'Cash on delivery', value: cod, color: '#4FB89A' }]} /></Panel>
+          <Panel title="Payment mix"><Donut center={`${Math.round((card / (card + cod + mkt || 1)) * 100)}%`} parts={[{ label: 'Card (Stripe)', value: card, color: '#2453E0' }, { label: 'Cash on delivery', value: cod, color: '#4FB89A' }, { label: 'Marketplace payouts', value: mkt, color: '#F5A524' }]} /></Panel>
           <Panel title="Sales by country"><BarList items={byCountry} format={aed} /></Panel>
         </div>
       </div>
@@ -74,6 +77,7 @@ export default function Dashboard() {
             rows={orders.slice(0, 6)} rowKey={(o) => o.no} onRow={(o) => nav(`/admin/orders/${o.no}`)}
             columns={[
               { key: 'no', label: 'Order', mobile: 'title', render: (o) => <span className="num font-bold text-brand">{o.no}</span> },
+              { key: 'ch', label: 'Channel', render: (o) => <ChannelBadge id={o.source} small /> },
               { key: 'c', label: 'Customer', render: (o) => o.customer },
               { key: 'cty', label: 'Country', render: (o) => `${COUNTRIES[o.country].flag} ${o.country}` },
               { key: 't', label: 'Total', render: (o) => <span className="num font-semibold">{aed(o.total)}</span> },
@@ -83,6 +87,7 @@ export default function Dashboard() {
           />
         </Panel>
         <div className="grid gap-4">
+          <Panel title="Sales by channel" action={<Link to="/admin/reports?tab=channels" className="text-sm font-bold text-brand">Report</Link>}><BarList items={byChannel.slice(0, 6)} format={aed} /></Panel>
           <Panel title="Top products">
             <div className="grid gap-3">{top.map(([id, v]) => { const p = productById(id)!; return <div key={id} className="flex items-center gap-3"><Thumb src={p.image} /><span className="min-w-0 flex-1 truncate text-sm">{p.name.en}</span><span className="num text-sm font-semibold">{aed(v)}</span></div>; })}</div>
           </Panel>

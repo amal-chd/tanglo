@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Download, Plus, Banknote, CreditCard, RotateCcw, Landmark, Receipt, TrendingUp, PackageCheck, Check, X } from 'lucide-react';
+import { Download, Plus, Banknote, CreditCard, RotateCcw, Landmark, Receipt, TrendingUp, PackageCheck, Check, X, Store, Percent } from 'lucide-react';
 import { useAdmin, inScope } from '../store';
 import { CATEGORIES, COUNTRIES, productById } from '../../data/catalog';
-import { dayLabel, type AdminOrder } from '../data';
+import { CHANNELS, MARKETPLACES, dayLabel, type AdminOrder, lineAed } from '../data';
+import { ChannelBadge } from './ChannelOrder';
 import { BarList, DataTable, Field, Kpi, Modal, PageHeader, Panel, Pill, btn, inputCls } from '../components/kit';
-import { ExportModal } from './Orders';
+import { ExportModal } from '../components/ExportModal';
+import { reportById, scopeLabel } from '../reports';
 import { aed, useScopedOrders } from './Dashboard';
 import type { CountryCode } from '../../lib/types';
 
@@ -19,18 +21,31 @@ export default function Finance() {
   const valid = orders.filter((o) => !o.cancelled && o.payState !== 'Failed');
   const gross = valid.reduce((s, o) => s + o.total, 0);
   const refunds = valid.reduce((s, o) => s + o.refunded, 0);
-  const taxOf = (o: AdminOrder) => { const c = COUNTRIES[o.country]; const sub = o.items.reduce((s, it) => s + productById(it.id)!.price * it.qty, 0); return sub * c.tax; };
+  const taxOf = (o: AdminOrder) => { const c = COUNTRIES[o.country]; const sub = o.items.reduce((s, it) => s + lineAed(it), 0); return sub * c.tax; };
   const tax = valid.reduce((s, o) => s + taxOf(o), 0);
   const cogs = valid.reduce((s, o) => s + o.items.reduce((x, it) => x + productById(it.id)!.cost * it.qty, 0), 0);
   const card = valid.filter((o) => o.pay === 'card');
   const codDue = valid.filter((o) => o.pay === 'cod' && o.payState === 'COD due');
   const codCollected = valid.filter((o) => o.payState === 'COD collected');
   const spent = expenses.filter((e) => e.status === 'Approved').reduce((s, e) => s + e.amount, 0);
-  const net = gross - refunds - tax;
+  const mkt = valid.filter((o) => o.pay === 'marketplace');
+  const commission = mkt.reduce((s, o) => s + (o.commission ?? 0), 0);
+  const payoutOf = (o: AdminOrder) => o.total - (o.commission ?? 0) - o.refunded;
+  const payoutDue = mkt.filter((o) => o.payState === 'Payout pending').reduce((s, o) => s + payoutOf(o), 0);
+  const net = gross - refunds - tax - commission;
   const allScoped = orders.length || 1;
-  const byCat = CATEGORIES.map((c) => ({ label: c.name.en, value: valid.reduce((s, o) => s + o.items.filter((it) => productById(it.id)!.cat === c.id).reduce((x, it) => x + productById(it.id)!.price * it.qty, 0), 0) })).sort((a, b) => b.value - a.value);
+  const byCat = CATEGORIES.map((c) => ({ label: c.name.en, value: valid.reduce((s, o) => s + o.items.filter((it) => productById(it.id)!.cat === c.id).reduce((x, it) => x + lineAed(it), 0), 0) })).sort((a, b) => b.value - a.value);
   const countries = (['AE', 'SA', 'IN'] as CountryCode[]).filter((c) => inScope(c, st.countryFilter));
-  const csv = ['metric,aed', `gross_sales,${gross.toFixed(2)}`, `refunds,${refunds.toFixed(2)}`, `tax_collected,${tax.toFixed(2)}`, `net_revenue,${net.toFixed(2)}`, `cost_of_goods,${cogs.toFixed(2)}`, `operating_expenses,${spent.toFixed(2)}`, `purchase_costs,${purchases.toFixed(2)}`, `cod_outstanding,${codDue.reduce((s, o) => s + o.total, 0).toFixed(2)}`].join('\n');
+  const scope = { days: 14, country: st.countryFilter, channel: 'ALL' as const };
+  const financeTables = () => [
+    { title: 'Summary', columns: [{ key: 'metric', label: 'Metric' }, { key: 'aed', label: 'AED', num: 'money' as const }], rows: [
+      { metric: 'Gross sales (incl. tax and delivery)', aed: gross }, { metric: 'Refunds', aed: refunds }, { metric: 'Tax collected', aed: tax }, { metric: 'Marketplace commission', aed: commission },
+      { metric: 'Net revenue', aed: net }, { metric: 'Cost of goods', aed: cogs }, { metric: 'Gross profit', aed: net - cogs }, { metric: 'Operating expenses (approved)', aed: spent },
+      { metric: 'Operating profit (est.)', aed: net - cogs - spent }, { metric: 'Purchase costs (POs received)', aed: purchases }, { metric: 'COD outstanding', aed: codDue.reduce((s, o) => s + o.total, 0) }, { metric: 'Marketplace payouts due', aed: payoutDue },
+    ].map((r) => ({ ...r, aed: Math.round(r.aed * 100) / 100 })) },
+    ...['tax', 'payouts', 'channels', 'daily'].map((id) => reportById(id).build(st, scope)),
+    { title: 'Expenses', columns: [{ key: 'date', label: 'Date' }, { key: 'category', label: 'Category' }, { key: 'vendor', label: 'Vendor' }, { key: 'amount', label: 'Amount (AED)', num: 'money' as const }, { key: 'status', label: 'Status' }], rows: expenses.map((e) => ({ ...e })) },
+  ];
 
   return (
     <>
@@ -40,7 +55,7 @@ export default function Finance() {
       </>} />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi label="Gross sales" value={aed(gross)} hint="incl. tax and delivery" icon={<TrendingUp size={17} />} />
-        <Kpi label="Net revenue" value={aed(net)} hint="after refunds and tax" tone="good" icon={<Landmark size={17} />} />
+        <Kpi label="Net revenue" value={aed(net)} hint="after refunds, tax and commission" tone="good" icon={<Landmark size={17} />} />
         <Kpi label="Gross profit" value={aed(net - cogs)} hint={`${Math.round(((net - cogs) / (net || 1)) * 100)}% margin after cost of goods`} tone="good" icon={<Receipt size={17} />} />
         <Kpi label="Tax collected" value={aed(tax)} hint="VAT / GST, all countries" icon={<Landmark size={17} />} />
         <Kpi label="Card payments" value={aed(card.reduce((s, o) => s + o.total, 0))} hint={`${card.length} orders via Stripe`} icon={<CreditCard size={17} />} />
@@ -48,10 +63,24 @@ export default function Finance() {
         <Kpi label="Refunds" value={aed(refunds)} hint={`${valid.filter((o) => o.refunded > 0).length} orders`} tone="warn" icon={<RotateCcw size={17} />} />
         <Kpi label="Operating expenses" value={aed(spent)} hint="approved this period" icon={<Receipt size={17} />} />
       </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Kpi label="Marketplace payouts due" value={aed(payoutDue)} hint={`${mkt.filter((o) => o.payState === 'Payout pending').length} orders, after commission`} tone="warn" icon={<Store size={17} />} />
+        <Kpi label="Marketplace commission" value={aed(commission)} hint={`${mkt.length} marketplace orders`} tone="bad" icon={<Percent size={17} />} />
         <Kpi label="Purchase costs" value={aed(purchases)} hint="stock received from suppliers (POs)" icon={<PackageCheck size={17} />} />
         <Kpi label="Operating profit (est.)" value={aed(net - cogs - spent)} hint="gross profit minus approved expenses" tone={net - cogs - spent >= 0 ? 'good' : 'bad'} icon={<TrendingUp size={17} />} />
       </div>
+
+      <Panel title="Marketplace settlements" pad={false} className="mt-4" action={<span className="text-xs text-ink-500">Commission rates are sample values</span>}>
+        <DataTable rows={MARKETPLACES.map((m) => ({ m, os: mkt.filter((o) => o.source === m) })).filter((r) => r.os.length)} rowKey={(r) => r.m} empty="No marketplace orders in this period."
+          columns={[
+            { key: 'm', label: 'Marketplace', mobile: 'title', render: (r) => <ChannelBadge id={r.m} /> },
+            { key: 'o', label: 'Orders', render: (r) => <span className="num">{r.os.length}</span> },
+            { key: 'g', label: 'Gross', render: (r) => <span className="num">{aed(r.os.reduce((s, o) => s + o.total, 0))}</span> },
+            { key: 'c', label: 'Commission', render: (r) => <span className="num text-deal">−{aed(r.os.reduce((s, o) => s + (o.commission ?? 0), 0))} <span className="text-xs text-ink-500">({CHANNELS[r.m].commission}%)</span></span> },
+            { key: 'p', label: 'Paid out', render: (r) => <span className="num">{aed(r.os.filter((o) => o.payState === 'Paid out').reduce((s, o) => s + payoutOf(o), 0))}</span> },
+            { key: 'd', label: 'Payout due', render: (r) => { const v = r.os.filter((o) => o.payState === 'Payout pending').reduce((s, o) => s + payoutOf(o), 0); return v > 0 ? <Pill tone="warn">{aed(v)}</Pill> : <Pill tone="good">Settled</Pill>; } },
+          ]} />
+      </Panel>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
         <Panel title="Card settlement reconciliation" pad={false}>
@@ -109,7 +138,7 @@ export default function Finance() {
         </Panel>
       </div>
 
-      <ExportModal open={exp} onClose={() => setExp(false)} csv={csv} name="finance report" />
+      <ExportModal open={exp} onClose={() => setExp(false)} tables={financeTables} name="finance pack" scope={`Finance pack · ${scopeLabel(scope)}`} />
       <Modal open={add} onClose={() => setAdd(false)} title="Record expense" footer={<><button className={btn.ghost} onClick={() => setAdd(false)}>Cancel</button><button className={btn.primary} disabled={!nx.vendor || !(Number(nx.amount) > 0)} onClick={() => { st.addExpense({ date: dayLabel(0), category: nx.category, vendor: nx.vendor, amount: Number(nx.amount), status: 'Pending' }); setAdd(false); setNx({ category: 'Packaging', vendor: '', amount: '' }); }}>Submit for approval</button></>}>
         <div className="grid gap-3">
           <Field label="Category"><select className={inputCls} value={nx.category} onChange={(e) => setNx({ ...nx, category: e.target.value })}>{['Packaging', 'Courier fees', 'Ads', 'Photography', 'Software', 'Rent'].map((c) => <option key={c}>{c}</option>)}</select></Field>

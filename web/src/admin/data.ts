@@ -56,11 +56,38 @@ export const WAREHOUSE_LIST: Warehouse[] = [
 /** Opening stock held at the non-primary warehouses (included in the country totals). */
 export const WH_STOCK_SEED: Record<string, Record<string, number>> = { 'WH-AUH': { p1: 4, p3: 6, p4: 8 } };
 
+/** Where an order came from. Own channels plus the marketplaces staff key orders in from. */
+export type MarketplaceId = 'Amazon' | 'Noon' | 'Trendyol' | 'Carrefour' | 'Temu' | 'Talabat' | 'Snoonu' | 'Rafeeq';
+export type ChannelId = 'Web' | 'App' | 'WhatsApp' | 'Phone' | MarketplaceId;
+export interface ChannelInfo { id: ChannelId; label: string; kind: 'own' | 'direct' | 'marketplace'; code: string; color: string; commission: number; refHint: string }
+export const MARKETPLACES: MarketplaceId[] = ['Amazon', 'Noon', 'Trendyol', 'Carrefour', 'Temu', 'Talabat', 'Snoonu', 'Rafeeq'];
+/** Commission rates are sample values for the demo; the real rate comes from each seller contract. */
+export const CHANNELS: Record<ChannelId, ChannelInfo> = {
+  Web: { id: 'Web', label: 'Website', kind: 'own', code: 'WEB', color: '#2453E0', commission: 0, refHint: '' },
+  App: { id: 'App', label: 'Mobile app', kind: 'own', code: 'APP', color: '#5B7CF0', commission: 0, refHint: '' },
+  WhatsApp: { id: 'WhatsApp', label: 'WhatsApp', kind: 'direct', code: 'WA', color: '#1F9D55', commission: 0, refHint: 'Chat or phone number' },
+  Phone: { id: 'Phone', label: 'Phone', kind: 'direct', code: 'TEL', color: '#475467', commission: 0, refHint: 'Call reference' },
+  Amazon: { id: 'Amazon', label: 'Amazon', kind: 'marketplace', code: 'AMZ', color: '#E47911', commission: 15, refHint: 'e.g. 403-7712093-5521846' },
+  Noon: { id: 'Noon', label: 'Noon', kind: 'marketplace', code: 'NOON', color: '#C9A800', commission: 15, refHint: 'e.g. NAE40291837' },
+  Trendyol: { id: 'Trendyol', label: 'Trendyol', kind: 'marketplace', code: 'TY', color: '#F27A1A', commission: 18, refHint: 'e.g. 10582736491' },
+  Carrefour: { id: 'Carrefour', label: 'Carrefour', kind: 'marketplace', code: 'CRF', color: '#1E4FA3', commission: 12, refHint: 'e.g. CRF-883104' },
+  Temu: { id: 'Temu', label: 'Temu', kind: 'marketplace', code: 'TEMU', color: '#FB7701', commission: 20, refHint: 'e.g. PO-211-0938471' },
+  Talabat: { id: 'Talabat', label: 'Talabat', kind: 'marketplace', code: 'TLB', color: '#FF5A00', commission: 20, refHint: 'e.g. 9918273' },
+  Snoonu: { id: 'Snoonu', label: 'Snoonu', kind: 'marketplace', code: 'SNO', color: '#D6202A', commission: 18, refHint: 'e.g. SN-551902' },
+  Rafeeq: { id: 'Rafeeq', label: 'Rafeeq', kind: 'marketplace', code: 'RFQ', color: '#7A3FB8', commission: 18, refHint: 'e.g. RF-200417' },
+};
+export const isMarketplace = (c: ChannelId): c is MarketplaceId => CHANNELS[c].kind === 'marketplace';
+
+export interface OrderLine { id: string; qty: number; /** AED unit price before tax when it differs from the catalogue price (marketplace listings) */ price?: number }
+export const lineAed = (it: OrderLine) => (it.price ?? productById(it.id)!.price) * it.qty;
+
 export interface AdminOrder {
   no: string; daysAgo: number; country: CountryCode; customerId: string; customer: string;
-  items: { id: string; qty: number }[]; total: number; // AED incl. tax/delivery
-  pay: 'card' | 'cod'; payState: 'Paid' | 'Failed' | 'Pending' | 'COD due' | 'COD collected' | 'Refunded' | 'Partially refunded';
-  step: number; cancelled?: boolean; courier?: string; source: 'Web' | 'App' | 'WhatsApp' | 'Phone'; notes: string[]; refunded: number; fromStorefront?: boolean; failedDelivery?: boolean; carrier?: string;
+  items: OrderLine[]; total: number; // AED incl. tax/delivery
+  pay: 'card' | 'cod' | 'marketplace'; payState: 'Paid' | 'Failed' | 'Pending' | 'COD due' | 'COD collected' | 'Refunded' | 'Partially refunded' | 'Payout pending' | 'Paid out';
+  step: number; cancelled?: boolean; courier?: string; source: ChannelId; notes: string[]; refunded: number; fromStorefront?: boolean; failedDelivery?: boolean; carrier?: string;
+  /** Marketplace order ID, commission withheld by the marketplace (AED) and the warehouse the stock left from */
+  extRef?: string; commission?: number; whId?: string;
 }
 export const STEPS = ['Placed', 'Payment verified', 'Accepted', 'Picked & packed', 'Dispatched', 'In transit', 'Delivered', 'Reconciled'];
 
@@ -92,7 +119,7 @@ export function seedOrders(): AdminOrder[] {
       const pool = PRODUCTS.filter((p) => p.countries.includes(cust.country));
       const items = [{ id: pool[Math.floor(rand() * pool.length)].id, qty: 1 + Math.floor(rand() * 2) }];
       if (rand() > 0.6) items.push({ id: pool[Math.floor(rand() * pool.length)].id, qty: 1 });
-      const sub = items.reduce((s, it) => s + productById(it.id)!.price * it.qty, 0);
+      const sub = items.reduce((s, it) => s + lineAed(it), 0);
       const c = COUNTRIES[cust.country];
       const total = Math.round((sub * (1 + c.tax) + (sub >= c.freeOver ? 0 : c.ship.standard)) * 100) / 100;
       const pay: 'card' | 'cod' = c.cod && rand() > 0.55 ? 'cod' : 'card';
@@ -108,6 +135,15 @@ export function seedOrders(): AdminOrder[] {
   orders[1] = { ...orders[1], pay: 'card', payState: 'Failed', step: 0, courier: undefined, notes: ['Gateway: card declined (insufficient funds). Customer notified.'] };
   orders[5] = { ...orders[5], payState: 'Partially refunded', refunded: 60, notes: ['Partial refund 60 AED approved: item arrived scratched.'] };
   orders[3] = { ...orders[3], source: 'WhatsApp', notes: ['Manual order created by sales from WhatsApp chat.'] };
+  // A share of orders came in through marketplaces and were keyed in by staff (totals unchanged, so charts stay stable)
+  const mk: MarketplaceId[] = ['Amazon', 'Noon', 'Trendyol', 'Amazon', 'Carrefour', 'Noon', 'Talabat', 'Temu', 'Snoonu', 'Amazon', 'Rafeeq', 'Noon'];
+  let m = 0;
+  orders.forEach((o, i) => {
+    if (i < 6 || i % 3 !== 0 || o.cancelled) return;
+    const ch = mk[m++ % mk.length];
+    const ref = { Amazon: `40${3 + (i % 5)}-${String(7712093 + i * 3711).slice(0, 7)}-${String(5521846 + i * 917).slice(0, 7)}`, Noon: `N${o.country}${40291837 + i * 113}`, Trendyol: String(10582736491 + i * 7919), Carrefour: `CRF-${883104 + i * 37}`, Temu: `PO-211-${String(938471 + i * 211).padStart(7, '0')}`, Talabat: String(9918273 + i * 41), Snoonu: `SN-${551902 + i * 13}`, Rafeeq: `RF-${200417 + i * 17}` }[ch];
+    orders[i] = { ...o, source: ch, pay: 'marketplace', payState: o.daysAgo < 7 ? 'Payout pending' : 'Paid out', extRef: ref, commission: Math.round(o.total * CHANNELS[ch].commission) / 100, notes: [`Keyed in from ${CHANNELS[ch].label} seller portal · order ${ref}. Fulfilled from our warehouse.`] };
+  });
   return orders;
 }
 
@@ -147,7 +183,7 @@ export const INTEGRATIONS = [
   { name: 'Google Analytics / Meta Pixel', purpose: 'Website and campaign measurement', scope: 'To confirm', status: 'Not connected', last: '—', detail: 'Awaiting client accounts' },
   { name: 'Accounting (Zoho Books / QuickBooks)', purpose: 'Sync approved transactions', scope: 'Optional', status: 'Not connected', last: '—', detail: 'Choose provider in discovery' },
   { name: 'WhatsApp / SMS', purpose: 'Customer messages', scope: 'Optional', status: 'Not connected', last: '—', detail: 'Needs consent flow' },
-  { name: 'Amazon / Noon marketplace', purpose: 'Order and stock sync', scope: 'Phase 3', status: 'Not in scope', last: '—', detail: '' },
+  { name: 'Marketplaces (Amazon, Noon, Trendyol, Carrefour, Temu, Talabat, Snoonu, Rafeeq)', purpose: 'Orders keyed in by staff, stock deducted live', scope: 'API sync in Phase 3', status: 'Manual entry', last: 'today', detail: 'Orders → Marketplace order, or CSV import from seller portals' },
   { name: 'POS / physical store', purpose: 'Shared stock and sales', scope: 'Phase 3', status: 'Not in scope', last: '—', detail: '' },
 ];
 
@@ -166,8 +202,8 @@ export const EXPENSES = [
 
 export const AUDIT_SEED = [
   { at: '29 Nov 10:12', who: 'Maya Fernandes', action: 'Order accepted', target: 'TNG-2026-000145' },
-  { at: '29 Nov 09:58', who: 'Imran Ali', action: 'Stock −1 (damaged)', target: 'TNG-HM-1002 @ WH-DXB' },
-  { at: '29 Nov 09:40', who: 'Noura Saeed', action: 'Price changed 179 → 189 AED', target: 'TNG-KT-1001' },
+  { at: '29 Nov 09:58', who: 'Imran Ali', action: 'Stock −1 (damaged)', target: 'HM-102 @ WH-DXB' },
+  { at: '29 Nov 09:40', who: 'Noura Saeed', action: 'Price changed 179 → 189 AED', target: 'KT-101' },
   { at: '28 Nov 16:20', who: 'Leena Joseph', action: 'Refund 60 AED approved', target: 'TNG-2026-000140' },
   { at: '28 Nov 11:05', who: 'Noura Saeed', action: 'Permission granted: Marketing can export', target: 'Role: Marketing staff' },
   { at: '27 Nov 15:33', who: 'Noura Saeed', action: 'Cash on delivery disabled', target: 'Country: India' },
