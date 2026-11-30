@@ -90,7 +90,7 @@ function Detail({ r, onBack }: { r: ReturnCase; onBack: () => void }) {
             <dt className="text-ink-500">Refund value</dt><dd className="num text-end font-semibold">{aed(r.amount)}</dd>
             <dt className="text-ink-500">Condition</dt><dd className="text-end font-semibold">{r.condition ?? 'Not inspected'}</dd>
             <dt className="text-ink-500">Order</dt><dd className="text-end"><Link to={`/admin/orders/${r.orderNo}`} className="num whitespace-nowrap font-semibold text-brand">{r.orderNo}</Link></dd>
-            <dt className="text-ink-500">Payment</dt><dd className="text-end font-semibold">{order ? (order.pay === 'card' ? 'Card (Stripe)' : 'Cash on delivery') : '—'}</dd>
+            <dt className="text-ink-500">Payment</dt><dd className="text-end font-semibold">{order ? (order.pay === 'card' ? 'Card (Stripe)' : order.pay === 'cod' ? 'Cash on delivery' : `${order.source} (refund in seller portal)`) : '—'}</dd>
           </dl>
         </Panel>
         <Panel title="History">

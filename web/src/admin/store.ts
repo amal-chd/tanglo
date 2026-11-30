@@ -1,16 +1,29 @@
 import { create } from 'zustand';
-import { COUNTRIES, COUPONS, PRODUCTS, productById } from '../data/catalog';
+import { COUNTRIES, COUPONS, PRODUCTS, nextSku, productById } from '../data/catalog';
 import { on } from '../lib/bus';
 import type { Banner, CountryCode, Coupon, Product } from '../lib/types';
 import { useShop } from '../store/shop';
 import {
   AUDIT_SEED, COUPON_ROWS, CUSTOMERS, EXPENSES, WAREHOUSES, WAREHOUSE_LIST, WH_STOCK_SEED, FAILED_EVENTS, INTEGRATIONS, PURCHASE_ORDERS, ROLES, SESSIONS, STAFF, SUPPLIERS, TICKETS, ZONES, defaultPerms, seedOrders,
-  type AdminOrder, type CouponRow, type Customer, type ModuleId, type Perm, type PurchaseOrder, type ReturnCase, type ReturnStatus, type RoleId, type Staff, type Supplier, type Ticket, type Warehouse, type Zone,
+  CHANNELS, isMarketplace, lineAed,
+  type AdminOrder, type ChannelId, type OrderLine, type CouponRow, type Customer, type ModuleId, type Perm, type PurchaseOrder, type ReturnCase, type ReturnStatus, type RoleId, type Staff, type Supplier, type Ticket, type Warehouse, type Zone,
 } from './data';
 
 export type CountryFilter = 'ALL' | CountryCode;
+export interface ChannelOrderInput {
+  channel: ChannelId; country: CountryCode; lines: OrderLine[]; pay: AdminOrder['pay'];
+  /** Existing customer (direct orders) or the buyer's details from the marketplace */
+  customerId?: string; buyer?: { name: string; phone: string };
+  extRef?: string; whId?: string; commissionPct?: number; note?: string;
+}
 export interface CountrySettings { enabled: boolean; cod: boolean; codMax: number; freeOver: number; tax: number; std: number; exp: number }
 export interface Settings { lowStock: number; enforceMfa: boolean; sessionMins: number; passwordMin: number; ipAllowlist: boolean }
+export interface ReportSchedule { id: string; report: string; every: 'Daily' | 'Weekly' | 'Monthly'; at: string; format: 'xlsx' | 'csv'; to: string; active: boolean; country: CountryFilter; channel: string; last?: string }
+const SCHEDULES: ReportSchedule[] = [
+  { id: 'SCH-3', report: 'daily', every: 'Daily', at: '08:00', format: 'xlsx', to: 'finance@tanglo.example', active: true, country: 'ALL', channel: 'ALL', last: '29 Nov 08:00' },
+  { id: 'SCH-2', report: 'payouts', every: 'Weekly', at: 'Monday 09:00', format: 'xlsx', to: 'finance@tanglo.example, leena@tanglo.example', active: true, country: 'ALL', channel: 'marketplaces', last: '24 Nov 09:00' },
+  { id: 'SCH-1', report: 'stock', every: 'Daily', at: '07:00', format: 'csv', to: 'warehouse@tanglo.example', active: false, country: 'AE', channel: 'ALL', last: '20 Nov 07:00' },
+];
 export type Expense = { date: string; category: string; vendor: string; amount: number; status: 'Approved' | 'Pending' | 'Rejected' };
 type Damaged = Record<string, Partial<Record<CountryCode, number>>>;
 
@@ -38,6 +51,7 @@ interface AdminState {
   damaged: Damaged;
   expenses: Expense[];
   settings: Settings;
+  schedules: ReportSchedule[];
   catalogVersion: number;
   toast: string | null;
 
@@ -56,7 +70,7 @@ interface AdminState {
   retryPayment: (no: string) => void;
   addNote: (no: string, text: string) => void;
   refund: (no: string, amount: number, reason: string) => string | null;
-  createManualOrder: (o: { customerId: string; productId: string; qty: number; pay: 'card' | 'cod' }) => string | null;
+  createChannelOrder: (o: ChannelOrderInput, quiet?: boolean) => { no?: string; error?: string };
 
   updateProduct: (id: string, patch: Partial<Product>) => void;
   createProduct: (p: Product, quiet?: boolean) => string | null;
@@ -98,6 +112,10 @@ interface AdminState {
   retryEvent: (id: string) => void;
   setIntegration: (name: string, status: string) => void;
   addExpense: (e: Expense) => void;
+  saveSchedule: (s: ReportSchedule) => string | null;
+  toggleSchedule: (id: string) => void;
+  removeSchedule: (id: string) => void;
+  logExport: (what: string, rows: number, format: string, how: 'download' | 'copy' | 'email') => void;
   setExpense: (i: number, status: Expense['status']) => void;
 }
 
@@ -141,6 +159,7 @@ const fresh = () => {
     returns: seedReturns(orders), staff: STAFF.map((s) => ({ ...s })), sessions: SESSIONS.map((s) => ({ ...s })), zones: ZONES.map((z) => ({ ...z })),
     damaged: { p2: { AE: 1 }, p6: { SA: 2 } } as Damaged, expenses: EXPENSES.map((e) => ({ ...e })) as Expense[],
     settings: { lowStock: 3, enforceMfa: true, sessionMins: 30, passwordMin: 12, ipAllowlist: false },
+    schedules: SCHEDULES.map((x) => ({ ...x })),
   };
 };
 
@@ -181,7 +200,7 @@ export const useAdmin = create<AdminState>((set, get) => ({
     if (!o || o.cancelled || o.step >= 7 || o.payState === 'Failed') return;
     const step = o.step + 1;
     const courier = step === 4 && !o.courier ? `${o.country}-${770000 + Math.floor(Math.random() * 9999)}` : o.courier;
-    const payState = step === 6 && o.payState === 'COD due' ? 'COD collected' : o.payState;
+    const payState = step === 6 && o.payState === 'COD due' ? 'COD collected' : step === 7 && o.payState === 'Payout pending' ? 'Paid out' : o.payState;
     set({ orders: get().orders.map((x) => (x.no === no ? { ...x, step, courier, payState, failedDelivery: step === 6 ? false : x.failedDelivery } : x)) });
     get().log(`Order stage → ${STEP_NAMES[step]}`, no);
   },
@@ -201,11 +220,10 @@ export const useAdmin = create<AdminState>((set, get) => ({
   cancelOrder: (no) => {
     const o = get().orders.find((x) => x.no === no);
     if (!o) return;
-    const shop = useShop.getState();
-    const stock = { ...shop.stock };
-    o.items.forEach((it) => { stock[it.id] = { ...stock[it.id], [o.country]: (stock[it.id]?.[o.country] ?? 0) + it.qty }; });
-    useShop.setState({ stock });
-    set({ orders: get().orders.map((x) => (x.no === no ? { ...x, cancelled: true, payState: x.payState === 'Paid' ? 'Refunded' : x.payState, refunded: x.payState === 'Paid' ? x.total : x.refunded } : x)) });
+    const wh = o.whId && get().warehouses.some((w) => w.id === o.whId) ? o.whId : undefined;
+    o.items.forEach((it) => get().adjustStock(it.id, o.country, it.qty, `Order cancelled ${no}`, true, wh));
+    const paid = o.payState === 'Paid' || o.pay === 'marketplace';
+    set({ orders: get().orders.map((x) => (x.no === no ? { ...x, cancelled: true, payState: paid ? 'Refunded' : x.payState, refunded: paid ? x.total : x.refunded, commission: x.pay === 'marketplace' ? 0 : x.commission } : x)) });
     get().log('Order cancelled, stock released', no);
     get().notify('Order cancelled. Stock released to warehouse.');
   },
@@ -223,27 +241,64 @@ export const useAdmin = create<AdminState>((set, get) => ({
     const refunded = o.refunded + amount;
     set({ orders: get().orders.map((x) => (x.no === no ? { ...x, refunded, payState: refunded >= x.total - 0.001 ? 'Refunded' : 'Partially refunded', notes: [...x.notes, `Refund ${amount.toFixed(2)} AED: ${reason}`] } : x)) });
     get().log(`Refund ${amount.toFixed(2)} AED (${reason})`, no);
-    get().notify(o.pay === 'card' ? 'Refund submitted to Stripe' : 'Refund recorded (bank transfer to customer)');
+    get().notify(o.pay === 'card' ? 'Refund submitted to Stripe' : o.pay === 'marketplace' ? `Refund recorded. Issue it in the ${CHANNELS[o.source].label} seller portal.` : 'Refund recorded (bank transfer to customer)');
     return null;
   },
-  createManualOrder: ({ customerId, productId, qty, pay }) => {
-    const cust = get().customers.find((c) => c.id === customerId);
-    const p = productById(productId);
-    if (!cust || !p) return 'Choose a customer and a product';
-    if (!p.countries.includes(cust.country)) return `${p.name.en} is not sold in ${COUNTRIES[cust.country].name.en}`;
-    const avail = useShop.getState().stock[p.id]?.[cust.country] ?? 0;
-    if (qty < 1 || qty > avail) return `Only ${avail} in stock at ${cust.country} warehouse`;
-    if (pay === 'cod' && !get().countries[cust.country].cod) return 'Cash on delivery is off for this country';
-    const c = COUNTRIES[cust.country];
-    const sub = p.price * qty;
-    const total = Math.round((sub * (1 + c.tax) + (sub >= c.freeOver ? 0 : c.ship.standard)) * 100) / 100;
-    const no = 'TNG-2026-' + String(900 + get().orders.filter((o) => o.source === 'WhatsApp' || o.source === 'Phone').length).padStart(6, '0');
-    const stock = useShop.getState().stock;
-    useShop.setState({ stock: { ...stock, [p.id]: { ...stock[p.id], [cust.country]: avail - qty } } });
-    set({ orders: [{ no, daysAgo: 0, country: cust.country, customerId, customer: cust.name, items: [{ id: p.id, qty }], total, pay, payState: pay === 'card' ? 'Pending' : 'COD due', step: 0, source: 'WhatsApp', notes: ['Manual order created from WhatsApp chat.'], refunded: 0 }, ...get().orders] });
-    get().log('Manual order created', no);
-    get().notify(`Order ${no} created. Payment link sent (demo).`);
-    return null;
+  createChannelOrder: (o, quiet) => {
+    const st = get();
+    const ch = CHANNELS[o.channel];
+    if (!ch) return { error: 'Choose a sales channel' };
+    const c = COUNTRIES[o.country];
+    const market = isMarketplace(o.channel);
+    const ref = o.extRef?.trim();
+    if (market && !ref) return { error: `Enter the ${ch.label} order ID` };
+    const dupe = ref && st.orders.find((x) => x.source === o.channel && x.extRef === ref && !x.cancelled);
+    if (dupe) return { error: `${ch.label} order ${ref} is already entered as ${dupe.no}` };
+    // Merge repeated products into one line
+    const lines: OrderLine[] = [];
+    o.lines.forEach((l) => { const x = lines.find((y) => y.id === l.id && y.price === l.price); if (x) x.qty += l.qty; else lines.push({ ...l }); });
+    if (!lines.length) return { error: 'Add at least one product' };
+    const w = o.whId ? st.warehouses.find((x) => x.id === o.whId) : primaryOf(st.warehouses, o.country);
+    if (!w || w.country !== o.country) return { error: `Choose a warehouse in ${c.name.en}` };
+    if (!w.active) return { error: `${w.name} is inactive` };
+    for (const l of lines) {
+      const p = productById(l.id);
+      if (!p || p.status === 'Archived') return { error: 'One of the products is not available' };
+      if (!Number.isInteger(l.qty) || l.qty < 1) return { error: `Enter a whole quantity for ${p.sku}` };
+      if (l.price !== undefined && !(l.price > 0)) return { error: `Enter a selling price for ${p.sku}` };
+      if (!p.countries.includes(o.country)) return { error: `${p.sku} is not listed in ${c.name.en}` };
+      const avail = qtyAt(w, p.id, st);
+      if (l.qty > avail) return { error: `${p.sku}: only ${avail} in stock at ${w.name}` };
+    }
+    let customerId = o.customerId, customer = '';
+    if (customerId) {
+      const cu = st.customers.find((x) => x.id === customerId);
+      if (!cu) return { error: 'Choose a customer' };
+      customer = cu.name;
+    } else if (o.buyer?.name.trim()) {
+      const cu = findOrCreateCustomer({ name: o.buyer.name.trim(), email: `${o.buyer.name.trim().toLowerCase().replace(/\s+/g, '.')}@${ch.code.toLowerCase()}.buyer`, phone: o.buyer.phone }, o.country);
+      customerId = cu.id; customer = cu.name;
+    } else if (market) { customerId = 'MKT-' + ch.code; customer = `${ch.label} customer`; }
+    else return { error: 'Choose a customer' };
+    if (o.pay === 'cod' && !st.countries[o.country].cod) return { error: 'Cash on delivery is off for this country' };
+    const sub = lines.reduce((s2, l) => s2 + lineAed(l), 0);
+    const ship = market ? 0 : sub >= c.freeOver ? 0 : c.ship.standard;
+    const total = Math.round((sub * (1 + c.tax) + ship) * 100) / 100;
+    const pct = market ? (o.commissionPct ?? ch.commission) : 0;
+    const seq = Math.max(899, ...st.orders.map((x) => Number(x.no.slice(-6))).filter((n) => n >= 900)) + 1;
+    const no = 'TNG-2026-' + String(seq).padStart(6, '0');
+    lines.forEach((l) => get().adjustStock(l.id, o.country, -l.qty, `Sold on ${ch.label} ${no}`, true, w.id));
+    const order: AdminOrder = {
+      no, daysAgo: 0, country: o.country, customerId: customerId!, customer, items: lines, total,
+      pay: market ? 'marketplace' : o.pay, payState: market ? 'Payout pending' : o.pay === 'card' ? 'Pending' : 'COD due',
+      step: market ? 2 : 0, source: o.channel, refunded: 0, extRef: ref || undefined, whId: w.id,
+      commission: market ? Math.round(total * pct) / 100 : undefined,
+      notes: [market ? `Keyed in from ${ch.label} seller portal · order ${ref}. Stock taken from ${w.id}.` : `Manual ${ch.label} order. Stock reserved at ${w.id}.`, ...(o.note?.trim() ? [o.note.trim()] : [])],
+    };
+    set({ orders: [order, ...get().orders] });
+    get().log(market ? `${ch.label} order entered (${ref})` : `Manual order created (${ch.label})`, no);
+    if (!quiet) get().notify(market ? `${no} created from ${ch.label}. Stock updated at ${w.id}.` : `Order ${no} created. ${o.pay === 'card' ? 'Payment link sent (demo).' : 'Cash on delivery.'}`);
+    return { no };
   },
 
   updateProduct: (id, patch) => {
@@ -267,8 +322,7 @@ export const useAdmin = create<AdminState>((set, get) => ({
   duplicateProduct: (id) => {
     const p = productById(id);
     if (!p) return;
-    let sku = p.sku + '-COPY', n = 2;
-    while (PRODUCTS.some((x) => x.sku === sku)) sku = `${p.sku}-COPY${n++}`;
+    const sku = nextSku(p.cat);
     const copy: Product = { ...structuredClone(p), id: p.id + '-c' + Date.now().toString(36), sku, status: 'Draft', stock: { AE: 0, SA: 0, IN: 0 }, sold: 0 };
     get().createProduct(copy);
   },
@@ -579,6 +633,24 @@ export const useAdmin = create<AdminState>((set, get) => ({
     get().log(`Integration ${status.toLowerCase()}`, name);
     get().notify(status === 'Connected' ? `${name} connected in test mode` : `${name} disconnected`);
   },
+  saveSchedule: (sc) => {
+    const emails = sc.to.split(',').map((e) => e.trim()).filter(Boolean);
+    if (!emails.length || emails.some((e) => !/^\S+@\S+\.\S+$/.test(e))) return 'Enter one or more valid email addresses, separated by commas';
+    const exists = get().schedules.some((x) => x.id === sc.id);
+    set({ schedules: exists ? get().schedules.map((x) => (x.id === sc.id ? sc : x)) : [sc, ...get().schedules] });
+    get().log(exists ? 'Report schedule updated' : 'Report schedule created', `${sc.id} · ${sc.every} ${sc.at}`);
+    get().notify(exists ? 'Schedule saved' : `Scheduled. First email goes out ${sc.every === 'Daily' ? 'tomorrow' : 'on the next run'} at ${sc.at.split(' ').pop()}.`);
+    return null;
+  },
+  toggleSchedule: (id) => {
+    const sc = get().schedules.find((x) => x.id === id);
+    if (!sc) return;
+    set({ schedules: get().schedules.map((x) => (x.id === id ? { ...x, active: !x.active } : x)) });
+    get().log(sc.active ? 'Report schedule paused' : 'Report schedule resumed', id);
+    get().notify(sc.active ? 'Schedule paused' : 'Schedule resumed');
+  },
+  removeSchedule: (id) => { set({ schedules: get().schedules.filter((x) => x.id !== id) }); get().log('Report schedule deleted', id); get().notify('Schedule deleted'); },
+  logExport: (what, rows, format, how) => get().log(`Exported ${what} (${rows} row${rows === 1 ? '' : 's'}, ${format.toUpperCase()}${how === 'copy' ? ', copied' : how === 'email' ? ', emailed' : ''})`, 'Reports'),
   addExpense: (e) => { set({ expenses: [e, ...get().expenses] }); get().log('Expense recorded', e.vendor); get().notify('Expense submitted for approval'); },
   setExpense: (i, status) => {
     const e = get().expenses[i];

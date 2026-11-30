@@ -1,5 +1,5 @@
 import { asset } from '../lib/format';
-import type { Banner, Category, Country, CountryCode, Coupon, Product, Review, Bi } from '../lib/types';
+import type { Banner, Category, CategoryId, Country, CountryCode, Coupon, Product, Review, Bi } from '../lib/types';
 
 const img = (n: number) => asset(`images/p${n}.jpg`);
 
@@ -37,7 +37,7 @@ const s = (ke: string, ka: string, ve: string, va: string) => ({ k: { en: ke, ar
 
 export const PRODUCTS: Product[] = [
   {
-    id: 'p1', sku: 'TNG-KT-1001', brand: 'Northfield', cat: 'kitchen', price: 189, was: 240, cost: 82, image: img(1),
+    id: 'p1', sku: 'KT-101', brand: 'Northfield', cat: 'kitchen', price: 189, was: 240, cost: 82, image: img(1),
     name: { en: 'Ceramic pour-over coffee set', ar: 'طقم تقطير القهوة الخزفي' },
     desc: { en: 'A complete pour-over kit: ceramic dripper, glass server and hand grinder. Brews two to four cups with a clean, bright cup every time.', ar: 'طقم تقطير متكامل: مقطّر خزفي وإبريق زجاجي ومطحنة يدوية. يحضّر من فنجانين إلى أربعة بمذاق نقي في كل مرة.' },
     bullets: { en: ['Glazed ceramic dripper keeps heat steady', '600 ml borosilicate glass server', 'Adjustable stainless-steel burr grinder', 'Dishwasher safe except the grinder'], ar: ['مقطّر خزفي مطلي يحافظ على ثبات الحرارة', 'إبريق زجاجي مقاوم للحرارة سعة 600 مل', 'مطحنة فولاذية بدرجات طحن قابلة للتعديل', 'آمن للغسالة باستثناء المطحنة'] },
@@ -46,7 +46,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('White', 'أبيض', '#F2F2EE'), v('Sand', 'رملي', '#D8C7A8')], status: 'Published',
   },
   {
-    id: 'p2', sku: 'TNG-HM-1002', brand: 'Harbor & Co', cat: 'home', price: 349, was: 0, cost: 150, image: img(2),
+    id: 'p2', sku: 'HM-102', brand: 'Harbor & Co', cat: 'home', price: 349, was: 0, cost: 150, image: img(2),
     name: { en: 'Brass desk lamp', ar: 'مصباح مكتب نحاسي' },
     desc: { en: 'A solid brass lamp with a warm, low-glare light for reading and late work.', ar: 'مصباح من النحاس الصلب بإضاءة دافئة ومريحة للعين للقراءة والعمل ليلًا.' },
     bullets: { en: ['Solid brass body and weighted base', 'Warm 2700K LED bulb included', 'Inline switch on a 1.8 m cord'], ar: ['هيكل نحاسي صلب وقاعدة ثقيلة', 'مصباح LED دافئ 2700 كلفن مرفق', 'مفتاح على سلك بطول 1.8 متر'] },
@@ -55,7 +55,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Brass', 'نحاسي', '#B8964E'), v('Black', 'أسود', '#1F2937')], status: 'Published',
   },
   {
-    id: 'p3', sku: 'TNG-HM-1003', brand: 'Loom House', cat: 'home', price: 219, was: 279, cost: 94, image: img(3),
+    id: 'p3', sku: 'HM-103', brand: 'Loom House', cat: 'home', price: 219, was: 279, cost: 94, image: img(3),
     name: { en: 'Stonewashed linen throw, 130 × 170 cm', ar: 'بطانية كتان مغسولة 130 × 170 سم' },
     desc: { en: 'European flax linen, stonewashed for a soft, lived-in feel from day one.', ar: 'كتان أوروبي مغسول بالحجارة لملمس ناعم ومريح من أول يوم.' },
     bullets: { en: ['100% European flax linen', 'Gets softer with every wash', 'Breathable in summer, cosy in winter'], ar: ['كتان أوروبي 100%', 'يزداد نعومة مع كل غسلة', 'منعش صيفًا ودافئ شتاءً'] },
@@ -64,7 +64,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Oat', 'شوفاني', '#E7DDCB'), v('Slate', 'رمادي', '#7A8494')], status: 'Published',
   },
   {
-    id: 'p4', sku: 'TNG-TC-2001', brand: 'Pulse', cat: 'tech', price: 299, was: 399, cost: 130, image: img(4),
+    id: 'p4', sku: 'TC-201', brand: 'Pulse', cat: 'tech', price: 299, was: 399, cost: 130, image: img(4),
     name: { en: 'Pulse wireless earbuds with ANC', ar: 'سماعات Pulse لاسلكية بعزل الضوضاء' },
     desc: { en: 'Active noise cancelling, 28 hours of battery with the case and splash resistance for the gym.', ar: 'عزل نشط للضوضاء، و28 ساعة من البطارية مع العلبة، ومقاومة للرذاذ للتمارين.' },
     bullets: { en: ['Active noise cancelling with transparency mode', '28 h total battery, 10 min charge = 2 h play', 'IPX4 sweat and splash resistant', 'Bluetooth 5.3 multipoint'], ar: ['عزل نشط للضوضاء مع وضع الشفافية', '28 ساعة إجمالية، شحن 10 دقائق = ساعتان', 'مقاومة للعرق والرذاذ IPX4', 'بلوتوث 5.3 متعدد الأجهزة'] },
@@ -73,7 +73,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Black', 'أسود', '#111827'), v('White', 'أبيض', '#F3F4F6')], status: 'Published',
   },
   {
-    id: 'p5', sku: 'TNG-WL-3001', brand: 'Amber Room', cat: 'wellness', price: 129, was: 0, cost: 38, image: img(5),
+    id: 'p5', sku: 'WL-301', brand: 'Amber Room', cat: 'wellness', price: 129, was: 0, cost: 38, image: img(5),
     name: { en: 'Oud and amber scented candle', ar: 'شمعة بعطر العود والعنبر' },
     desc: { en: 'Hand-poured soy wax with oud, cedar and white amber. About 50 hours of clean burn.', ar: 'شمع صويا مصبوب يدويًا بعطر العود والأرز والعنبر الأبيض. نحو 50 ساعة من الاحتراق النظيف.' },
     bullets: { en: ['Soy and coconut wax blend', 'Cotton wick, clean and even burn', 'Reusable glass vessel'], ar: ['خليط شمع الصويا وجوز الهند', 'فتيل قطني لاحتراق نظيف ومتساوٍ', 'وعاء زجاجي قابل لإعادة الاستخدام'] },
@@ -82,7 +82,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Small', 'صغير', '#C2410C'), v('Large', 'كبير', '#9A3412')], status: 'Published',
   },
   {
-    id: 'p6', sku: 'TNG-KT-4001', brand: 'Trailhead', cat: 'kitchen', price: 95, was: 129, cost: 41, image: img(6),
+    id: 'p6', sku: 'KT-104', brand: 'Trailhead', cat: 'kitchen', price: 95, was: 129, cost: 41, image: img(6),
     name: { en: 'Insulated steel bottle, 750 ml', ar: 'قارورة فولاذ معزولة 750 مل' },
     desc: { en: 'Double-wall vacuum steel keeps drinks cold for 24 hours or hot for 12.', ar: 'جدار مزدوج مفرغ من الفولاذ يحفظ البرودة 24 ساعة أو الحرارة 12 ساعة.' },
     bullets: { en: ['Cold 24 h, hot 12 h', 'Leak-proof screw cap', 'BPA-free, no metallic taste'], ar: ['بارد 24 ساعة وساخن 12 ساعة', 'غطاء محكم مانع للتسرب', 'خالٍ من BPA بدون طعم معدني'] },
@@ -91,7 +91,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Steel', 'فضي', '#C9CDD2'), v('Graphite', 'جرافيت', '#3F4651')], status: 'Published',
   },
   {
-    id: 'p7', sku: 'TNG-AC-5001', brand: 'Mason Row', cat: 'accessories', price: 149, was: 0, cost: 61, image: img(7),
+    id: 'p7', sku: 'AC-101', brand: 'Mason Row', cat: 'accessories', price: 149, was: 0, cost: 61, image: img(7),
     name: { en: 'Full-grain leather wallet', ar: 'محفظة جلد طبيعي' },
     desc: { en: 'Slim full-grain leather wallet with six card slots and a notes pocket. Ages beautifully.', ar: 'محفظة نحيفة من الجلد الطبيعي بست فتحات للبطاقات وجيب للنقود. تزداد جمالًا مع الوقت.' },
     bullets: { en: ['Vegetable-tanned full-grain leather', 'Six card slots and a notes pocket', 'Hand-stitched edges'], ar: ['جلد طبيعي مدبوغ نباتيًا', 'ست فتحات للبطاقات وجيب للنقود', 'حواف مخيطة يدويًا'] },
@@ -100,7 +100,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Tan', 'بني فاتح', '#8B5A2B'), v('Black', 'أسود', '#1F2937')], status: 'Published',
   },
   {
-    id: 'p8', sku: 'TNG-WL-3002', brand: 'Pulse', cat: 'wellness', price: 179, was: 229, cost: 88, image: img(8),
+    id: 'p8', sku: 'WL-302', brand: 'Pulse', cat: 'wellness', price: 179, was: 229, cost: 88, image: img(8),
     name: { en: 'Smart bathroom scale', ar: 'ميزان حمام ذكي' },
     desc: { en: 'Tracks weight and body composition and syncs to the companion app over Bluetooth.', ar: 'يتابع الوزن وتركيب الجسم ويتزامن مع التطبيق المرافق عبر بلوتوث.' },
     bullets: { en: ['13 body metrics', 'Auto-recognises up to 8 users', 'Tempered glass platform'], ar: ['13 مقياسًا للجسم', 'يتعرف تلقائيًا على 8 مستخدمين', 'سطح من الزجاج المقسّى'] },
@@ -109,7 +109,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Pink', 'وردي', '#F4B6C2'), v('White', 'أبيض', '#F3F4F6')], status: 'Published',
   },
   {
-    id: 'p9', sku: 'TNG-KT-4002', brand: 'Olea', cat: 'kitchen', price: 245, was: 0, cost: 120, image: img(9),
+    id: 'p9', sku: 'KT-105', brand: 'Olea', cat: 'kitchen', price: 245, was: 0, cost: 120, image: img(9),
     name: { en: 'Extra virgin olive oil gift set', ar: 'طقم هدايا زيت زيتون بكر ممتاز' },
     desc: { en: 'Two cold-pressed oils in hand-blown glass cruets, infused with thyme and rosemary.', ar: 'زيتان معصوران على البارد في أباريق زجاجية منفوخة يدويًا، منقوعان بالزعتر وإكليل الجبل.' },
     bullets: { en: ['Single-estate harvest', 'Hand-blown glass cruets with cork stoppers', 'Gift box included'], ar: ['محصول مزرعة واحدة', 'أباريق زجاجية منفوخة يدويًا بسدادات فلين', 'علبة هدايا مرفقة'] },
@@ -118,7 +118,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Standard', 'قياسي', '#A3A34A')], status: 'Published',
   },
   {
-    id: 'p10', sku: 'TNG-AC-1004', brand: 'Grove', cat: 'accessories', price: 115, was: 139, cost: 48, image: img(10),
+    id: 'p10', sku: 'AC-102', brand: 'Grove', cat: 'accessories', price: 115, was: 139, cost: 48, image: img(10),
     name: { en: 'Desk pen holder set', ar: 'طقم حامل أقلام للمكتب' },
     desc: { en: 'A frosted glass pen cup with six gold-trim pens for a tidy, calm desk.', ar: 'كوب أقلام من الزجاج المصنفر مع ستة أقلام بلمسة ذهبية لمكتب مرتب وهادئ.' },
     bullets: { en: ['Frosted glass pen cup', 'Six gold-trim ballpoint pens', 'Weighted base, will not tip'], ar: ['كوب أقلام من الزجاج المصنفر', 'ستة أقلام حبر بلمسة ذهبية', 'قاعدة ثقيلة لا تنقلب'] },
@@ -127,7 +127,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('Emerald', 'زمردي', '#0F766E'), v('Smoke', 'دخاني', '#6B7280')], status: 'Published',
   },
   {
-    id: 'p11', sku: 'TNG-HM-1005', brand: 'Northfield', cat: 'home', price: 85, was: 0, cost: 30, image: img(11),
+    id: 'p11', sku: 'HM-105', brand: 'Northfield', cat: 'home', price: 85, was: 0, cost: 30, image: img(11),
     name: { en: 'White ceramic plant pot, 20 cm', ar: 'أصيص خزفي أبيض 20 سم' },
     desc: { en: 'Matte glazed pot with drainage hole and saucer. Suits most indoor plants.', ar: 'أصيص مطلي مطفي بفتحة تصريف وصحن. يناسب معظم النباتات الداخلية.' },
     bullets: { en: ['Matte white glaze', 'Drainage hole with saucer', 'Frost resistant'], ar: ['طلاء أبيض مطفي', 'فتحة تصريف مع صحن', 'مقاوم للصقيع'] },
@@ -136,7 +136,7 @@ export const PRODUCTS: Product[] = [
     variants: [v('White', 'أبيض', '#F5F5F4'), v('Clay', 'طيني', '#C08457')], status: 'Published',
   },
   {
-    id: 'p12', sku: 'TNG-WL-3003', brand: 'Trailhead', cat: 'wellness', price: 99, was: 149, cost: 40, image: img(12),
+    id: 'p12', sku: 'WL-303', brand: 'Trailhead', cat: 'wellness', price: 99, was: 149, cost: 40, image: img(12),
     name: { en: 'Memory-foam travel pillow', ar: 'وسادة سفر من الذاكرة' },
     desc: { en: 'Contoured memory foam that supports your neck on long flights. Packs into its own bag.', ar: 'رغوة ذاكرة منحنية تدعم رقبتك في الرحلات الطويلة. تُطوى داخل حقيبتها.' },
     bullets: { en: ['Slow-rebound memory foam', 'Removable, washable cover', 'Compresses to half size'], ar: ['رغوة ذاكرة بطيئة الارتداد', 'غطاء قابل للإزالة والغسل', 'ينضغط إلى نصف حجمه'] },
@@ -181,6 +181,17 @@ export const POLICIES: { title: Bi; body: Bi }[] = [
 ];
 
 export const productById = (id: string) => PRODUCTS.find((p) => p.id === id);
+export const productBySku = (sku: string) => PRODUCTS.find((p) => p.sku.toUpperCase() === sku.trim().toUpperCase());
+
+/** Short SKUs: two-letter category code + running number, e.g. KT-101. */
+export const SKU_PREFIX: Record<CategoryId, string> = { kitchen: 'KT', home: 'HM', tech: 'TC', wellness: 'WL', accessories: 'AC' };
+export function nextSku(cat: CategoryId, taken: string[] = PRODUCTS.map((p) => p.sku)) {
+  const pre = SKU_PREFIX[cat];
+  const used = taken.filter((s) => s.startsWith(pre + '-')).map((s) => parseInt(s.slice(pre.length + 1), 10)).filter(Number.isFinite);
+  let n = Math.max(100, ...used) + 1;
+  while (taken.includes(`${pre}-${n}`)) n++;
+  return `${pre}-${n}`;
+}
 /** Unit price in AED for a country, honouring the country price list set in the admin. */
 export const unitAed = (p: Product, cc: CountryCode) => (p.priceBy?.[cc] ? p.priceBy[cc]! / COUNTRIES[cc].fx : p.price);
 /** Countries switched on in the admin (Countries & tax). */
